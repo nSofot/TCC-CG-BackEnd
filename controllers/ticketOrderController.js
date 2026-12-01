@@ -99,12 +99,15 @@ export async function createTicketOrder(req, res) {
       console.error("Ticket confirmation email failed:", emailError.message);
       message = "Ticket request was submitted, but the confirmation email could not be sent. Please keep your reference number.";
     }
-    let treasurerEmailSent = false;
-    try {
+    const notificationRecipients = [
+      { name: "Treasurer", email: "bharatha@dpr.lk" },
+      { name: "Colombo Group", email: "colombogrouptcc@gmail.com" },
+    ];
+    const notificationResults = await Promise.allSettled(notificationRecipients.map(({ email }) => {
       const safeEmail = escapeHtml(recipientEmail);
-      await mailTransport.sendMail({
+      return mailTransport.sendMail({
         from: `"TCC Colombo Group" <${process.env.VITE_EMAILL}>`,
-        to: "bharatha@dpr.lk",
+        to: email,
         subject: `New ticket request · ${order.referenceNumber}`,
         text: `A ticket request was submitted.\n\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nFirst name: ${firstName.trim()}\nLast name: ${lastName.trim()}\nMobile: ${mobileNumber.trim()}\nPurchaser email: ${recipientEmail}\nAmount paid: LKR ${amount.toFixed(2)}\nStatus: Pending payment review\n\nThe payment slip is attached.`,
         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#1e293b"><h2>New ticket request</h2><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Reference</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.reference}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Event</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.event}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">First name</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${escapeHtml(firstName.trim())}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Last name</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${escapeHtml(lastName.trim())}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Mobile</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.mobile}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Purchaser email</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safeEmail}</td></tr><tr><td style="padding:8px">Amount paid</td><td style="padding:8px">${safe.amount}</td></tr></table><p>The payment slip is attached.</p></div>`,
@@ -113,11 +116,16 @@ export async function createTicketOrder(req, res) {
           path: path.resolve(slipDirectory, req.file.filename),
         }],
       });
-      treasurerEmailSent = true;
-    } catch (emailError) {
-      console.error("Treasurer ticket notification failed:", emailError.message);
-    }
-    return res.status(201).json({ message, referenceNumber: order.referenceNumber, confirmationEmailSent, treasurerEmailSent });
+    }));
+    const [treasurerResult, groupResult] = notificationResults;
+    const treasurerEmailSent = treasurerResult.status === "fulfilled";
+    const groupEmailSent = groupResult.status === "fulfilled";
+    notificationResults.forEach((result, index) => {
+      if (result.status === "rejected") {
+        console.error(`${notificationRecipients[index].name} ticket notification failed:`, result.reason.message);
+      }
+    });
+    return res.status(201).json({ message, referenceNumber: order.referenceNumber, confirmationEmailSent, treasurerEmailSent, groupEmailSent });
   } catch (error) {
     console.error("Ticket order submission failed:", error);
     return res.status(500).json({ message: "Could not submit the ticket request." });

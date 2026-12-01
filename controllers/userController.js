@@ -4,6 +4,8 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import axios from "axios";
 import nodemailer from "nodemailer";
+import { sendMemberApplicationEmails } from "../utils/memberApplicationEmails.js";
+import { removeMemberPaymentSlip } from "../utils/memberPaymentSlip.js";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -410,12 +412,14 @@ export function getUser(req, res) {
 
 
 export async function createGoogleUser(req, res) {
-    const { accessToken, mobile, invitedBy } = req.body;
+    const { accessToken, mobile, invitedBy, invitedByName, invitedByMobile } = req.body;
 
-    if (!accessToken || !mobile || !invitedBy) {
-        return res.status(400).json({ message: "Access token, mobile, and invitedBy are required" });
+    if (!accessToken || !mobile || !req.file) {
+        await removeMemberPaymentSlip(req.file);
+        return res.status(400).json({ message: "Access token, mobile, and a deposit slip are required." });
     }
 
+    let memberWasSaved = false;
     try {
         // Get Google user info
         const response = await axios.get(
@@ -423,7 +427,19 @@ export async function createGoogleUser(req, res) {
             { headers: { Authorization: `Bearer ${accessToken}` } }
         );
 
-        const { email, given_name, family_name, picture } = response.data;
+        const { email: googleEmail, picture } = response.data;
+        const email = String(googleEmail || "").trim().toLowerCase();
+        const enteredEmail = String(req.body.email || "").trim().toLowerCase();
+        const firstName = String(req.body.firstName || "").trim();
+        const lastName = String(req.body.lastName || "").trim();
+        if (!email || !firstName || !lastName) {
+            await removeMemberPaymentSlip(req.file);
+            return res.status(400).json({ message: "Google account email, first name, and last name are required." });
+        }
+        if (enteredEmail && enteredEmail !== email) {
+            await removeMemberPaymentSlip(req.file);
+            return res.status(400).json({ message: "Enter the same email address used by your Google account." });
+        }
 
         /* ===============================
            CHECK EXISTING EMAIL OR MOBILE
@@ -436,6 +452,7 @@ export async function createGoogleUser(req, res) {
         });
 
         if (existingUser) {
+            await removeMemberPaymentSlip(req.file);
             if (existingUser.email === email) {
                 return res.status(409).json({ message: "Email already exists" });
             }
@@ -472,40 +489,41 @@ export async function createGoogleUser(req, res) {
 
         const user = new Member({
             memberId,
+            title: req.body.title || undefined,
             mobile,
             invitedBy,
+            invitedByName,
+            invitedByMobile,
             email,
-            firstName: given_name,
-            lastName: family_name || given_name,
+            firstName,
+            lastName,
+            address: req.body.address?.trim() ? [req.body.address.trim()] : undefined,
+            periodInSchoolFrom: req.body.periodInSchoolFrom ? Number(req.body.periodInSchoolFrom) : undefined,
+            periodInSchoolTo: req.body.periodInSchoolTo ? Number(req.body.periodInSchoolTo) : undefined,
             password: hashpassword,
             image: picture,
             memberRole: "guest",
             memberType: "guest",
+            requestedMemberType: "life",
+            applicationStatus: "pending",
+            membershipFeeAmount: 1000,
+            paymentSlip: req.file.filename,
             isActive: true,
         });
 
         await user.save();
+        memberWasSaved = true;
 
-        /* ===============================
-           JWT
-        ================================ */
-        const tokenJWT = jwt.sign(
-            {
-                memberId: user.memberId,
-                mobile: user.mobile,
-                email: user.email,
-                memberRole: user.memberRole
-            },
-            process.env.JWT_KEY,
-            { expiresIn: "1d" }
-        );
+        const notificationStatus = await sendMemberApplicationEmails(user, req.file);
 
         res.json({
-            message: "User added successfully",
-            token: tokenJWT
+            message: "Your life membership application was received and is under review.",
+            memberId,
+            ...notificationStatus,
         });
 
     } catch (err) {
+        if (!memberWasSaved) await removeMemberPaymentSlip(req.file);
         console.error("Google user creation failed:", err);
         res.status(500).json({
             message: "User not added",

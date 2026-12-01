@@ -17,7 +17,7 @@ const memberSchema = new mongoose.Schema(
 
     title: {
       type: String,
-      enum: ["Mr.", "Mrs.", "Miss.", "Dr.", "Prof."],
+      enum: ["Mr.", "Mrs.", "Miss.", "Ms.", "Dr.", "Prof."],
     },
 
     firstName: {
@@ -77,6 +77,35 @@ const memberSchema = new mongoose.Schema(
     },
 
     invitedBy: {
+      type: String,
+      trim: true,
+    },
+
+    invitedByName: {
+      type: String,
+      trim: true,
+    },
+
+    invitedByMobile: {
+      type: String,
+      trim: true,
+    },
+
+    requestedMemberType: {
+      type: String,
+      enum: ["life"],
+    },
+
+    applicationStatus: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+    },
+
+    membershipFeeAmount: {
+      type: Number,
+    },
+
+    paymentSlip: {
       type: String,
       trim: true,
     },

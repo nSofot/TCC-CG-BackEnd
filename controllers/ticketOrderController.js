@@ -11,6 +11,8 @@ const slipDirectory = path.resolve(__dirname, "../uploads/ticket-slips");
 dotenv.config();
 
 const ticketReviewRoles = ["admin", "president", "treasurer"];
+const ticketCapacity = 75;
+const ticketPrice = 7500;
 const mailTransport = nodemailer.createTransport({
   service: "gmail",
   host: "smtp.gmail.com",
@@ -46,11 +48,26 @@ export async function createTicketOrder(req, res) {
   if (!Number.isFinite(amount) || amount <= 0) {
     return res.status(400).json({ message: "Paid amount must be greater than zero." });
   }
+  const quantity = Number(req.body.ticketQuantity ?? 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
+    return res.status(400).json({ message: "Choose between 1 and 10 tickets per request." });
+  }
+  if (amount !== quantity * ticketPrice) {
+    return res.status(400).json({ message: `The total amount must be LKR ${(quantity * ticketPrice).toLocaleString("en-LK", { minimumFractionDigits: 2 })}.` });
+  }
   const recipientEmail = String(emailAddress).trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
     return res.status(400).json({ message: "Enter a valid email address." });
   }
   try {
+    const currentSales = await TicketOrder.aggregate([
+      { $match: { status: { $ne: "rejected" } } },
+      { $group: { _id: null, sold: { $sum: { $ifNull: ["$ticketQuantity", 1] } } } },
+    ]);
+    const sold = currentSales[0]?.sold || 0;
+    if (sold + quantity > ticketCapacity) {
+      return res.status(409).json({ message: `Only ${Math.max(0, ticketCapacity - sold)} tickets remain.` });
+    }
     const now = new Date();
 
     const yearPart = String(now.getFullYear()).slice(-2);
@@ -73,6 +90,7 @@ export async function createTicketOrder(req, res) {
     const order = await TicketOrder.create({
       referenceNumber, eventName, firstName, lastName, mobileNumber, emailAddress: recipientEmail,
       paidAmount: amount,
+      ticketQuantity: quantity,
       // Keep the uploaded file private; it is not exposed through a public static route.
       paymentSlip: req.file.filename,
     });
@@ -91,8 +109,8 @@ export async function createTicketOrder(req, res) {
         from: `"TCC Colombo Group" <${process.env.VITE_EMAILL}>`,
         to: recipientEmail,
         subject: `Ticket request received · ${order.referenceNumber}`,
-        text: `Hello ${fullName},\n\nWe received your ticket request.\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nAmount paid: ${safe.amount}\nStatus: Pending payment review\nMobile: ${mobileNumber.trim()}\n\nPlease keep your reference number for follow-up. Your ticket will be confirmed after payment review.\n\nTCC Colombo Group`,
-        html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1e293b"><h2 style="color:#3730a3">Ticket request received</h2><p>Hello ${safe.name},</p><p>We received your ticket request. Keep this reference number for follow-up:</p><p style="font-size:24px;font-weight:bold;letter-spacing:1px;color:#3730a3">${safe.reference}</p><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Event</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.event}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Amount paid</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.amount}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Status</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">Pending payment review</td></tr><tr><td style="padding:8px">Mobile</td><td style="padding:8px">${safe.mobile}</td></tr></table><p>Your ticket will be confirmed after the payment slip is reviewed.</p><p>TCC Colombo Group</p></div>`,
+        text: `Hello ${fullName},\n\nWe received your ticket request.\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nTickets: ${quantity}\nAmount paid: ${safe.amount}\nStatus: Pending payment review\nMobile: ${mobileNumber.trim()}\n\nPlease keep your reference number for follow-up. Your ticket will be confirmed after payment review.\n\nTCC Colombo Group`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1e293b"><h2 style="color:#3730a3">Ticket request received</h2><p>Hello ${safe.name},</p><p>We received your ticket request. Keep this reference number for follow-up:</p><p style="font-size:24px;font-weight:bold;letter-spacing:1px;color:#3730a3">${safe.reference}</p><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Event</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.event}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Tickets</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${quantity}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Amount paid</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.amount}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Status</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">Pending payment review</td></tr><tr><td style="padding:8px">Mobile</td><td style="padding:8px">${safe.mobile}</td></tr></table><p>Your ticket will be confirmed after the payment slip is reviewed.</p><p>TCC Colombo Group</p></div>`,
       });
       confirmationEmailSent = true;
     } catch (emailError) {
@@ -109,7 +127,7 @@ export async function createTicketOrder(req, res) {
         from: `"TCC Colombo Group" <${process.env.VITE_EMAILL}>`,
         to: email,
         subject: `New ticket request · ${order.referenceNumber}`,
-        text: `A ticket request was submitted.\n\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nFirst name: ${firstName.trim()}\nLast name: ${lastName.trim()}\nMobile: ${mobileNumber.trim()}\nPurchaser email: ${recipientEmail}\nAmount paid: LKR ${amount.toFixed(2)}\nStatus: Pending payment review\n\nThe payment slip is attached.`,
+        text: `A ticket request was submitted.\n\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nFirst name: ${firstName.trim()}\nLast name: ${lastName.trim()}\nMobile: ${mobileNumber.trim()}\nPurchaser email: ${recipientEmail}\nTickets: ${quantity}\nAmount paid: LKR ${amount.toFixed(2)}\nStatus: Pending payment review\n\nThe payment slip is attached.`,
         html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#1e293b"><h2>New ticket request</h2><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Reference</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.reference}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Event</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.event}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">First name</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${escapeHtml(firstName.trim())}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Last name</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${escapeHtml(lastName.trim())}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Mobile</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.mobile}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Purchaser email</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safeEmail}</td></tr><tr><td style="padding:8px">Amount paid</td><td style="padding:8px">${safe.amount}</td></tr></table><p>The payment slip is attached.</p></div>`,
         attachments: [{
           filename: path.basename(req.file.originalname),
@@ -149,7 +167,11 @@ export async function getTicketOrders(req, res) {
 // Public endpoint exposes only aggregate availability, never order details.
 export async function getTicketAvailability(_req, res) {
   try {
-    const sold = await TicketOrder.countDocuments({ status: { $ne: "rejected" } });
+    const result = await TicketOrder.aggregate([
+      { $match: { status: { $ne: "rejected" } } },
+      { $group: { _id: null, sold: { $sum: { $ifNull: ["$ticketQuantity", 1] } } } },
+    ]);
+    const sold = result[0]?.sold || 0;
     return res.json({ sold });
   } catch (error) {
     console.error("Ticket availability lookup failed:", error);
@@ -198,8 +220,8 @@ export async function updateTicketOrderStatus(req, res) {
             from: `"TCC Colombo Group" <${process.env.VITE_EMAILL}>`,
             to: order.emailAddress,
             subject: `Your e-ticket · ${order.referenceNumber}`,
-            text: `Hello ${name},\n\nYour ticket request for ${order.eventName} has been approved. Your e-ticket is attached to this email.\nReference number: ${order.referenceNumber}\nAmount paid: LKR ${order.paidAmount}\n\nPlease bring the attached ticket and reference number to the event.\n\nTCC Colombo Group`,
-            html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1e293b"><h2 style="color:#3730a3">Your ticket is approved</h2><p>Hello ${safeName},</p><p>Your request for <strong>${safeEvent}</strong> has been approved. Your e-ticket PDF is attached.</p><div style="padding:18px;background:#101a40;color:white;border-left:6px solid #fac033"><p style="margin:0;color:#fac033;font-size:12px">REFERENCE NUMBER</p><p style="margin:8px 0 0;font-size:22px;font-weight:bold">${safeReference}</p></div><p>Bring the attached ticket and reference number to the event.</p><p>TCC Colombo Group</p></div>`,
+            text: `Hello ${name},\n\nYour ticket request for ${order.eventName} has been approved. Your e-ticket is attached to this email.\nReference number: ${order.referenceNumber}\nTickets: ${order.ticketQuantity || 1}\nAmount paid: LKR ${order.paidAmount}\n\nPlease bring the attached ticket and reference number to the event.\n\nTCC Colombo Group`,
+            html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1e293b"><h2 style="color:#3730a3">Your ticket is approved</h2><p>Hello ${safeName},</p><p>Your request for <strong>${safeEvent}</strong> has been approved. Your e-ticket PDF is attached for ${order.ticketQuantity || 1} ticket(s).</p><div style="padding:18px;background:#101a40;color:white;border-left:6px solid #fac033"><p style="margin:0;color:#fac033;font-size:12px">REFERENCE NUMBER</p><p style="margin:8px 0 0;font-size:22px;font-weight:bold">${safeReference}</p></div><p>Bring the attached ticket and reference number to the event.</p><p>TCC Colombo Group</p></div>`,
             attachments: [{ filename: `e-ticket-${order.referenceNumber || order._id}.pdf`, content: ticketPdf, contentType: "application/pdf" }],
           });
         } else {

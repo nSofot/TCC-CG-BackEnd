@@ -168,6 +168,7 @@ export function createETicketPdf(order) {
     pdfText("E-TICKET  /  ENTRY PASS", 60, 475, 12, "0.98 0.72 0.20", "F2"),
     pdfText(order.eventName, 60, 425, 30, "1 1 1", "F2"),
     pdfText("APPROVED TICKET", 60, 391, 10, "0.44 0.83 0.66", "F2"),
+    pdfText(`NUMBER OF TICKETS: ${order.ticketQuantity || 1}`, 60, 375, 9, "0.88 0.90 0.95", "F2"),
     "0.16 0.23 0.39 rg 60 366 715 1 re f\n",
     pdfText("TICKET HOLDER", 60, 337, 9, "0.66 0.73 0.85"),
     pdfText(name, 60, 310, 18, "1 1 1", "F2"),

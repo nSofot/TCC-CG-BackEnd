@@ -8,6 +8,7 @@ const ticketOrderSchema = new mongoose.Schema({
   mobileNumber: { type: String, required: true, trim: true, maxlength: 30 },
   emailAddress: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
   paidAmount: { type: Number, required: true, min: 0 },
+  ticketQuantity: { type: Number, required: true, min: 1, max: 75, default: 1 },
   paymentSlip: { type: String, required: true },
   status: { type: String, enum: ["pending", "approved", "rejected"], default: "pending" },
 }, { timestamps: true });

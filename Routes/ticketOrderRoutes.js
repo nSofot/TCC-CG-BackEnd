@@ -1,8 +1,5 @@
 import express from "express";
 import multer from "multer";
-import path from "path";
-import { randomUUID } from "crypto";
-import { fileURLToPath } from "url";
 import {
   createTicketOrder,
   getTicketOrders,
@@ -12,14 +9,8 @@ import {
 } from "../controllers/ticketOrderController.js";
 
 const router = express.Router();
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const slipDirectory = path.resolve(__dirname, "../uploads/ticket-slips");
-const storage = multer.diskStorage({
-  destination: slipDirectory,
-  filename: (_req, file, callback) => callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
-});
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, callback) => {
     const allowed = ["image/jpeg", "image/png", "image/webp", "application/pdf"];

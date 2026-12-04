@@ -94,8 +94,10 @@ export async function createTicketOrder(req, res) {
       // Keep the uploaded file private; it is not exposed through a public static route.
       paymentSlip: req.file.filename,
     });
-    let confirmationEmailSent = false;
-    let message = "Ticket request submitted for payment review.";
+    // The order is durable now. Return immediately so email delivery latency cannot
+    // leave the purchaser waiting or encourage a duplicate submission.
+    res.status(201).json({ message: "Ticket request submitted for payment review.", referenceNumber: order.referenceNumber, confirmationEmailSent: false, emailDeliveryPending: true });
+    const sendNotifications = async () => {
     const fullName = `${firstName.trim()} ${lastName.trim()}`;
     const safe = {
       name: escapeHtml(fullName),
@@ -112,10 +114,9 @@ export async function createTicketOrder(req, res) {
         text: `Hello ${fullName},\n\nWe received your ticket request.\nReference number: ${order.referenceNumber}\nEvent: ${eventName.trim()}\nTickets: ${quantity}\nAmount paid: ${safe.amount}\nStatus: Pending payment review\nMobile: ${mobileNumber.trim()}\n\nPlease keep your reference number for follow-up. Your ticket will be confirmed after payment review.\n\nTCC Colombo Group`,
         html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;padding:24px;color:#1e293b"><h2 style="color:#3730a3">Ticket request received</h2><p>Hello ${safe.name},</p><p>We received your ticket request. Keep this reference number for follow-up:</p><p style="font-size:24px;font-weight:bold;letter-spacing:1px;color:#3730a3">${safe.reference}</p><table style="border-collapse:collapse;width:100%"><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Event</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.event}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Tickets</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${quantity}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Amount paid</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">${safe.amount}</td></tr><tr><td style="padding:8px;border-bottom:1px solid #e2e8f0">Status</td><td style="padding:8px;border-bottom:1px solid #e2e8f0">Pending payment review</td></tr><tr><td style="padding:8px">Mobile</td><td style="padding:8px">${safe.mobile}</td></tr></table><p>Your ticket will be confirmed after the payment slip is reviewed.</p><p>TCC Colombo Group</p></div>`,
       });
-      confirmationEmailSent = true;
+
     } catch (emailError) {
       console.error("Ticket confirmation email failed:", emailError.message);
-      message = "Ticket request was submitted, but the confirmation email could not be sent. Please keep your reference number.";
     }
     const notificationRecipients = [
       { name: "Treasurer", email: "bharatha@dpr.lk" },
@@ -143,7 +144,10 @@ export async function createTicketOrder(req, res) {
         console.error(`${notificationRecipients[index].name} ticket notification failed:`, result.reason.message);
       }
     });
-    return res.status(201).json({ message, referenceNumber: order.referenceNumber, confirmationEmailSent, treasurerEmailSent, groupEmailSent });
+    };
+    sendNotifications().catch((notificationError) => {
+      console.error("Ticket order notification processing failed:", notificationError);
+    });
   } catch (error) {
     console.error("Ticket order submission failed:", error);
     return res.status(500).json({ message: "Could not submit the ticket request." });
@@ -184,7 +188,14 @@ export async function getPaymentSlip(req, res) {
   try {
     const order = await TicketOrder.findById(req.params.orderId).lean();
     if (!order) return res.status(404).json({ message: "Ticket order not found." });
-    return res.sendFile(path.resolve(slipDirectory, path.basename(order.paymentSlip)));
+    if (!order.paymentSlip) return res.status(404).json({ message: "No payment slip is attached to this order." });
+    const filePath = path.resolve(slipDirectory, path.basename(order.paymentSlip));
+    return res.sendFile(filePath, { headers: { "Cache-Control": "private, no-store" } }, (error) => {
+      if (error && !res.headersSent) {
+        console.error("Payment slip file unavailable:", error.message);
+        res.status(error.statusCode === 404 ? 404 : 500).json({ message: "Payment slip file could not be found." });
+      }
+    });
   } catch (error) {
     console.error("Payment slip lookup failed:", error);
     return res.status(500).json({ message: "Could not load payment slip." });

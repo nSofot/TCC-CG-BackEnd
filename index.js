@@ -13,6 +13,7 @@ import bookReferencesRouter from "./Routes/bookReferencesRoutes.js";
 import ledgerTransactionsRouter from "./Routes/ledgerTransactionsRoutes.js";
 import ledgerAccountRouter from "./Routes/ledgerAccountRoutes.js";
 import ticketOrderRouter from "./Routes/ticketOrderRoutes.js";
+import { startTicketEmailWorker } from "./utils/ticketEmailQueue.js";
 import fs from "fs";
 
 dotenv.config();
@@ -50,6 +51,7 @@ mongoose.connect(process.env.MONGODB_URL)
   .then(() => {
     console.log("✅ Connected to MongoDB");
     console.log("📦 DB Name:", mongoose.connection.name);
+    startTicketEmailWorker();
   })
   .catch((err) => {
     console.error("❌ MongoDB connection failed:", err.message);

@@ -7,6 +7,7 @@ import nodemailer from "nodemailer";
 import { sendMemberApplicationEmails } from "../utils/memberApplicationEmails.js";
 import { removeMemberPaymentSlip } from "../utils/memberPaymentSlip.js";
 import dotenv from "dotenv";
+import { randomInt } from "node:crypto";
 
 dotenv.config();
 
@@ -189,24 +190,34 @@ export async function loginWithGoogle(req, res) {
 }
 
 // ======================== EMAIL TRANSPORTER ========================
+const mailSender = process.env.VITE_EMAILL || process.env.EMAIL_USER;
+const mailPassword = process.env.EMAIL_PASS || process.env.VITE_EMAIL_PASSWORD;
 const transport = nodemailer.createTransport({
-  service: "gmail",
-  host: "smtp.gmail.com",
-  port: 587,
-  secure: false,
+  host: process.env.SMTP_HOST || "smtp.gmail.com",
+  port: Number(process.env.SMTP_PORT) || 587,
+  secure: process.env.SMTP_SECURE === "true",
   auth: {
-    user: process.env.VITE_EMAILL,
-    pass: process.env.EMAIL_PASS,
+    user: mailSender,
+    pass: mailPassword,
   },
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 20000,
 });
 
 // ======================== SEND OTP ========================
 export async function sendOTP(req, res) {
   try {
-    const { email, mobile } = req.body;
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const mobile = String(req.body?.mobile || "").trim();
 
     if (!email || !mobile) {
       return res.status(400).json({ message: "Email and Mobile are required" });
+    }
+
+    if (!mailSender || !mailPassword) {
+      console.error("Forgot password email is not configured: set VITE_EMAILL (or EMAIL_USER) and EMAIL_PASS (or VITE_EMAIL_PASSWORD) on the backend.");
+      return res.status(503).json({ message: "Password reset email is temporarily unavailable. Please try again later." });
     }
 
     const member = await Member.findOne({ email, mobile });
@@ -216,30 +227,23 @@ export async function sendOTP(req, res) {
       });
     }
 
-    await OTP.deleteMany({ email, mobile });
-
-    const randomOTP = Math.floor(100000 + Math.random() * 900000);
+    const randomOTP = randomInt(100000, 1000000);
     const expiresAt = Date.now() + 10 * 60 * 1000;
 
-    await OTP.create({
+    const otpRecord = await OTP.create({
       email,
       mobile,
       otp: randomOTP,
       expiresAt,
     });
 
-    // await transport.sendMail({
-    //   from: `"TCC Colombo Group" <${process.env.EMAIL_USER}>`,
-    //   to: email,
-    //   subject: "Reset User Password - TCC Colombo Group",
-    //   text: `Your OTP is ${randomOTP}. It expires in 10 minutes.`,
-    // });
-    await transport.sendMail({
-      from: `"TCC Colombo Group" <${process.env.EMAIL_USER}>`,
-      to: email,
-      subject: "Reset Your Password – TCC Colombo Group",
-      text: `Your OTP is ${randomOTP}. It expires in 10 minutes.`,
-      html: `
+    try {
+      await transport.sendMail({
+        from: `"TCC Colombo Group" <${mailSender}>`,
+        to: email,
+        subject: "Reset Your Password – TCC Colombo Group",
+        text: `Your OTP is ${randomOTP}. It expires in 10 minutes.`,
+        html: `
         <div style="font-family: Arial, sans-serif; background:#f5f6fa; padding:24px;">
           <div style="max-width:520px; margin:auto; background:#ffffff; border-radius:8px; padding:24px;">
             
@@ -286,16 +290,24 @@ export async function sendOTP(req, res) {
             </p>
           </div>
         </div>
-      `,
-    });
+        `,
+      });
+    } catch (mailError) {
+      await OTP.deleteOne({ _id: otpRecord._id });
+      throw mailError;
+    }
+
+    await OTP.deleteMany({ email, mobile, _id: { $ne: otpRecord._id } });
 
     res.json({ message: "OTP sent successfully" });
 
   } catch (err) {
     console.error("Send OTP Error:", err);
-    res.status(500).json({
-      message: "Failed to send OTP",
-      error: err.message,
+    const isMailTimeout = ["ETIMEDOUT", "ESOCKET", "ECONNECTION", "ETLS"].includes(err.code);
+    res.status(isMailTimeout ? 504 : 500).json({
+      message: isMailTimeout
+        ? "The email service took too long to respond. Please try again."
+        : "Failed to send OTP. Please try again later.",
     });
   }
 }
